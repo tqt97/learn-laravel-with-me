@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Models\Product;
 use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
@@ -20,6 +21,11 @@ class DatabaseSeeder extends Seeder
         User::factory()->create([
             'name' => 'Test User',
             'email' => 'test@example.com',
+            'password' => 'password',
         ]);
+
+        // Tạo 10 sản phẩm còn hàng và 2 sản phẩm hết hàng
+        Product::factory()->count(10)->create();
+        Product::factory()->count(2)->outOfStock()->create();
     }
 }
