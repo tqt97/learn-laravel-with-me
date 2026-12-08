@@ -1,58 +1,156 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Order Management API
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Một Laravel API nhỏ nhưng được thiết kế như một bài tập production engineering: khi một khách hàng đặt order, hệ thống phải xác thực đúng người, giữ tồn kho an toàn, tính tiền chính xác, chống retry tạo trùng và vẫn truy vết được toàn bộ vòng đời đơn hàng.
 
-## About Laravel
+## Vì sao project này đáng đọc?
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+Project không dừng ở CRUD:
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+- Sanctum login và ownership policy.
+- Thin Controller → Form Request → DTO → OrderService → API Resource.
+- Transaction và row lock để chống overselling.
+- Pricing pipeline cho voucher, shipping fee và VAT.
+- Integer minor units cho phép tính tiền; database lưu decimal.
+- State machine: pending, paid, shipped, cancelled, returned.
+- Persistent idempotency reservation cho request retry.
+- Queue listeners cho email và audit history.
+- Scheduler tự động cancel order quá hạn và hoàn kho.
+- Pest feature tests bao phủ cả happy path lẫn failure path.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Core business value
 
-## Learning Laravel
+Đây là các rủi ro nghiệp vụ mà code chủ động bảo vệ:
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+- **Không bán vượt tồn kho:** transaction + row lock giữ cho kiểm tra và trừ kho là một hành động nguyên tử.
+- **Không tạo trùng đơn khi retry:** persistent idempotency key xử lý double-click, timeout và client retry.
+- **Không tính sai tiền:** pricing pipeline dùng integer minor units thay vì float.
+- **Không cho đổi vòng đời tùy ý:** state machine, cancel reason và policy giới hạn hành động theo owner/trạng thái.
+- **Không cho client tự xác nhận thanh toán/giao hàng:** public API chỉ nhận `cancelled`/`returned`; `paid`/`shipped` dành cho payment/fulfillment flow.
+- **Không hoàn kho hai lần:** khóa order trước khi cancel/delete/return và khóa product theo thứ tự ổn định.
+- **Có thể giải trình và phục hồi:** audit history, after-commit events, queue và command hủy đơn quá hạn.
+- **Có thể vận hành:** rate limit, pagination cap, stable pagination, eager loading và feature tests cho failure path.
 
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+Muốn xem lộ trình giá trị từ CRUD đến concurrency/idempotency, đọc [bản đồ kiến thức và giá trị](docs/order_api_learning_values.md). Chi tiết triển khai nằm trong [full architecture guide](docs/laravel_order_architecture_guide.md).
 
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
+Các lỗi bảo mật và edge case đã rà soát được tổng hợp trong [consolidated review checklist](docs/checklist_error.md).
 
-## Agentic Development
+## Architecture at a glance
 
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+    Client
+      -> Sanctum + rate limit
+      -> idempotency reservation
+      -> Form Request + DTO
+      -> OrderService transaction
+           -> lock products
+           -> reserve stock
+           -> pricing pipeline
+           -> persist order/items
+           -> dispatch after commit
+      -> OrderResource JSON
+
+## Stack
+
+- Laravel 13
+- PHP 8.3+
+- SQLite local; database driver có thể thay đổi cho deployment
+- Laravel Sanctum 4
+- Pest 5
+- Laravel Pint
+- Database queue/cache mặc định trong local checkout
+
+## Start here
+
+Full runbook nằm ở [docs/laravel_order_architecture_guide.md](docs/laravel_order_architecture_guide.md). README này chỉ giữ overview và đường dẫn bắt đầu.
+
+Setup local:
 
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+composer install
+cp .env.example .env
+php artisan key:generate
+php artisan migrate:fresh --seed
+php artisan serve --host=127.0.0.1 --port=8000
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+Demo credentials:
 
-## Contributing
+```text
+email: test@example.com
+password: password
+```
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+Lệnh migrate:fresh --seed sẽ xóa database local. Không dùng trên production.
 
-## Code of Conduct
+## API flow
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+    POST /api/login
+      -> nhận Sanctum Bearer token
+    GET /api/user
+      -> xác minh identity
+    POST /api/orders
+      -> tạo order với Authorization và Idempotency-Key
+    GET/PATCH/DELETE /api/orders/{order_code}
+      -> đọc, chuyển trạng thái hoặc soft-delete order của owner
 
-## Security Vulnerabilities
+Quick smoke test:
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+```bash
+TOKEN='1|paste-the-real-token-here'
 
-## License
+curl http://127.0.0.1:8000/api/user \
+  -H "Accept: application/json" \
+  -H "Authorization: Bearer $TOKEN"
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+curl -X POST http://127.0.0.1:8000/api/orders \
+  -H "Accept: application/json" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Idempotency-Key: order-test-001" \
+  -d '{"shipping_address":"123 Nguyen Hue, TP.HCM","items":[{"product_id":1,"quantity":2}]}'
+```
+
+Muốn lấy token đầu tiên, xem phần login chi tiết trong [full guide](docs/laravel_order_architecture_guide.md).
+
+## Quality bar
+
+```bash
+php artisan test --compact
+vendor/bin/pint --dirty --format agent
+```
+
+Current feature coverage includes auth, validation, rate limiting, policy, pricing precision, stock race boundaries, state transitions, idempotency, queue listener dispatch, scheduled cancellation and audit history.
+
+## Operations
+
+Local queue worker:
+
+```bash
+php artisan queue:work database --sleep=3 --tries=3 --timeout=90
+```
+
+Local scheduler:
+
+```bash
+php artisan schedule:work
+```
+
+Deployment, environment variables, cron, worker lifecycle, troubleshooting và command catalog đều nằm trong [full guide](docs/laravel_order_architecture_guide.md).
+
+## Repository map
+
+    app/Http/Controllers/Api/     API endpoints
+    app/Http/Requests/             validation
+    app/DTOs/                      transport objects
+    app/Services/                  order business logic
+    app/Pipelines/Pricing/         pricing stages
+    app/Models/                    Eloquent models
+    app/Events/                    domain events
+    app/Listeners/                 queued side effects
+    app/Console/Commands/           scheduled order command
+    database/migrations/           schema and idempotency storage
+    tests/Feature/                 behavior contracts
+    docs/                          architecture and operations guide
+
+## Scope and production notes
+
+Repository này chưa bao gồm Docker, CI/CD, web-server config hoặc Laravel Cloud configuration. Production cần tự xác minh mail transport, queue worker, scheduler, database concurrency, Redis nếu dùng và rollback strategy.
